@@ -120,26 +120,61 @@ button:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
   var reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
   var view = $('view');
 
-  var renderer = new THREE.WebGLRenderer({ antialias: true });
+  // ---- the picture: one full-screen pass that reads the 360 like pano.cool's viewer ----
+  // Up to a 95 deg view it is a normal (straight-line) view; zooming out past that it bends smoothly
+  // into a stereographic fisheye, all the way to a "little planet" when you look down.
+  var renderer = new THREE.WebGLRenderer({ antialias: false });
   renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
-  renderer.outputEncoding = THREE.sRGBEncoding;
   view.appendChild(renderer.domElement);
-  var scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(75, 1, 0.1, 100);
-  var geo = new THREE.SphereGeometry(10, 96, 64); geo.scale(-1, 1, 1);
-  var mat = new THREE.MeshBasicMaterial({ color: 0xffffff });
-  scene.add(new THREE.Mesh(geo, mat));
+  var camera = new THREE.PerspectiveCamera(75, 1, 0.1, 100); // only its orientation is used
+  var screenCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1), scene = new THREE.Scene();
+  var uni = { map: { value: null }, basis: { value: new THREE.Matrix3() }, scale: { value: new THREE.Vector2(1, 1) }, dist: { value: 0 }, ready: { value: 0 } };
+  var quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
+    uniforms: uni, depthTest: false, depthWrite: false,
+    vertexShader: 'varying vec2 q; void main(){ q = position.xy; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+    fragmentShader: [
+      'precision highp float;',
+      'uniform sampler2D map; uniform mat3 basis; uniform vec2 scale; uniform float dist; uniform float ready; varying vec2 q;',
+      'const float PI = 3.141592653589793;',
+      'void main(){',
+      '  vec2 p = q * scale; float r = length(p); float k = r / (1.0 + dist);',
+      '  float th = atan(k) + asin(clamp(k * dist / sqrt(1.0 + k * k), -1.0, 1.0));',
+      '  vec2 n = r > 1e-6 ? p / r : vec2(0.0);',
+      '  vec3 d = basis * vec3(n * sin(th), cos(th));',
+      '  float u = fract(atan(d.z, d.x) / (2.0 * PI));',
+      '  float v = acos(clamp(d.y, -1.0, 1.0)) / PI;',
+      '  vec3 c = texture2D(map, vec2(u, 1.0 - v)).rgb;',
+      '  gl_FragColor = vec4(mix(vec3(0.063, 0.09, 0.145), c, ready), 1.0);',
+      '}'].join('\n')
+  }));
+  quad.frustumCulled = false; scene.add(quad);
   new THREE.TextureLoader().load(PANO.img, function (t) {
-    t.encoding = THREE.sRGBEncoding; t.anisotropy = renderer.capabilities.getMaxAnisotropy(); t.minFilter = THREE.LinearFilter;
-    mat.map = t; mat.needsUpdate = true; $('loading').classList.add('off');
+    t.wrapS = THREE.RepeatWrapping; t.minFilter = THREE.LinearFilter; t.generateMipmaps = false;
+    t.anisotropy = renderer.capabilities.getMaxAnisotropy();
+    uni.map.value = t; $('loading').classList.add('off'); fadeIn = 0; startIntro();
   });
+  var fadeIn = -1;
 
-  // Image point (u across, v down, 0..1) -> direction, matching the sphere's texture mapping.
+  // Image point (u across, v down, 0..1) -> direction, matching the picture's layout.
   function dir(u, v) { var p = 2 * Math.PI * u, t = Math.PI * v; return new THREE.Vector3(Math.cos(p) * Math.sin(t), Math.cos(t), Math.sin(p) * Math.sin(t)); }
   var START_U = 0.93; // facing the desk (east)
-  var look = { u: START_U, v: 0.5, fov: 75 }, goal = { u: START_U, v: 0.5, fov: 75 };
-  var spin = !reduce, gyro = null, vel = { u: 0, v: 0 }, V_MIN = 0.24, V_MAX = 0.9;
+  var FOV = { start: 90, min: 25, max: 170 };
+  var V_MIN = 0.01, V_MAX = 0.99;
+  var look = { u: START_U, v: 0.5, fov: FOV.start }, goal = { u: START_U, v: 0.5, fov: FOV.start };
+  var spin = !reduce, gyro = null, vel = { u: 0, v: 0 }, lastTouch = -1e9, spinRate = 0, intro = null;
+  function poke() { lastTouch = performance.now(); spinRate = 0; intro = null; }
 
-  function size() { var w = innerWidth, h = innerHeight; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); }
+  // Projection: distance from the centre of the screen for a ray at angle th from where you look.
+  function distortion(fov) { var t = Math.max(0, Math.min(1, (fov - 95) / 70)); return t * t * (3 - 2 * t); }
+  function R(th, d) { return (1 + d) * Math.sin(th) / (d + Math.cos(th)); }
+  function angleAt(r, d) { var k = r / (1 + d); return Math.atan(k) + Math.asin(Math.max(-1, Math.min(1, k * d / Math.sqrt(1 + k * k)))); }
+  var P = { d: 0, sx: 1, sy: 1 }; // current projection: distortion and half-screen size in projection units
+  function updateProjection() {
+    var a = innerWidth / innerHeight, d = distortion(look.fov), sv = R(look.fov * Math.PI / 360, d);
+    if (a < 1) sv /= Math.sqrt(a); // phones held upright: show a little more height, not a narrow slit
+    P.d = d; P.sx = sv * a; P.sy = sv; uni.dist.value = d; uni.scale.value.set(P.sx, P.sy);
+  }
+  function size() { renderer.setSize(innerWidth, innerHeight, false); }
   addEventListener('resize', size); size();
 
   var tags = [];
@@ -154,13 +189,15 @@ button:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
     t.querySelector('span').textContent = p.name; t.setAttribute('aria-label', 'افتح لقطة ' + p.name);
   });
   INFO.forEach(function (n) { var t = addTag(n, 'info', '<span></span><i></i>'); t.querySelector('span').textContent = n.name; });
-  var v3 = new THREE.Vector3(), fwd = new THREE.Vector3();
+  var axR = new THREE.Vector3(), axU = new THREE.Vector3(), axF = new THREE.Vector3();
   function placeTags() {
-    var w = innerWidth, h = innerHeight; camera.getWorldDirection(fwd);
+    var w = innerWidth, h = innerHeight;
     tags.forEach(function (t) {
-      if (t.d.dot(fwd) < 0.15) { t.el.hidden = true; return; }
-      v3.copy(t.d).multiplyScalar(5).project(camera);
-      t.el.hidden = false; t.el.style.transform = 'translate(' + ((v3.x + 1) / 2 * w) + 'px,' + ((1 - v3.y) / 2 * h) + 'px) translate(-50%,-50%)';
+      var x = t.d.dot(axR), y = t.d.dot(axU), z = t.d.dot(axF), th = Math.acos(Math.max(-1, Math.min(1, z)));
+      if (th > 1.75 || P.d + Math.cos(th) < 0.08 || intro) { t.el.hidden = true; return; }
+      var r = R(th, P.d), n = Math.hypot(x, y) || 1, px = x / n * r / P.sx, py = y / n * r / P.sy;
+      if (Math.abs(px) > 1.3 || Math.abs(py) > 1.3) { t.el.hidden = true; return; }
+      t.el.hidden = false; t.el.style.transform = 'translate(' + ((px + 1) / 2 * w) + 'px,' + ((1 - py) / 2 * h) + 'px) translate(-50%,-50%)';
     });
   }
 
@@ -187,32 +224,31 @@ button:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
   })();
   function drawCone() {
     var bearing = (PANO.heading + (0.5 - look.u) * 360) * Math.PI / 180;
-    var half = Math.atan(Math.tan(camera.fov * Math.PI / 360) * camera.aspect), r = 2.3;
+    var half = Math.min(Math.PI * 0.9, angleAt(P.sx, P.d)), r = 2.3;
     var cx = PX(PANO.at[0]), cy = PY(PANO.at[1]);
     var p = function (a) { return (cx + r * Math.cos(a)).toFixed(3) + ' ' + (cy - r * Math.sin(a)).toFixed(3); };
-    cone.setAttribute('d', 'M' + cx + ' ' + cy + ' L' + p(bearing + half) + ' A' + r + ' ' + r + ' 0 0 1 ' + p(bearing - half) + ' Z');
+    cone.setAttribute('d', 'M' + cx + ' ' + cy + ' L' + p(bearing + half) + ' A' + r + ' ' + r + ' 0 ' + (half > Math.PI / 2 ? 1 : 0) + ' 1 ' + p(bearing - half) + ' Z');
   }
 
-  // ---- input: drag to turn, wheel or pinch to zoom ----
+  // ---- input: drag to turn (the picture stays under your finger), wheel or pinch to zoom ----
   var down = null, pts = {}, pinch = null;
+  function radPerPx() { return 2 * P.sy / innerHeight; } // near the centre one projection unit is one radian
   view.addEventListener('pointerdown', function (e) {
-    hideHint(); setSpin(false);
+    hideHint(); poke();
     pts[e.pointerId] = e;
     if (Object.keys(pts).length === 2) { var a = Object.values(pts); pinch = { d: Math.hypot(a[0].clientX - a[1].clientX, a[0].clientY - a[1].clientY), f: goal.fov }; down = null; return; }
     vel.u = vel.v = 0; look.u = goal.u; look.v = goal.v;
-    down = { x: e.clientX, y: e.clientY, u: goal.u, v: goal.v, id: e.pointerId, t: performance.now() };
+    down = { x: e.clientX, y: e.clientY, u: goal.u, v: goal.v, id: e.pointerId, t: performance.now(), k: radPerPx() };
     view.classList.add('drag'); view.setPointerCapture(e.pointerId);
   });
   view.addEventListener('pointermove', function (e) {
-    if (pinch && pts[e.pointerId]) { pts[e.pointerId] = e; var a = Object.values(pts); goal.fov = clampF(pinch.f * pinch.d / Math.hypot(a[0].clientX - a[1].clientX, a[0].clientY - a[1].clientY)); return; }
+    if (pinch && pts[e.pointerId]) { pts[e.pointerId] = e; var a = Object.values(pts); goal.fov = clampF(pinch.f * pinch.d / Math.max(1, Math.hypot(a[0].clientX - a[1].clientX, a[0].clientY - a[1].clientY))); poke(); return; }
     if (!down || e.pointerId !== down.id) return;
-    // The picture stays under the finger: drag right and the room moves right with it.
-    var vf = camera.fov, hf = 2 * Math.atan(Math.tan(vf * Math.PI / 360) * camera.aspect) * 180 / Math.PI;
-    var nu = down.u - (e.clientX - down.x) * (hf / innerWidth) / 360;
-    var nv = Math.max(V_MIN, Math.min(V_MAX, down.v - (e.clientY - down.y) * (vf / innerHeight) / 180));
+    var nu = down.u - (e.clientX - down.x) * down.k / (2 * Math.PI);
+    var nv = Math.max(V_MIN, Math.min(V_MAX, down.v - (e.clientY - down.y) * down.k / Math.PI));
     var now = performance.now(), dt = Math.max(1, now - down.t) / 1000;
     vel.u = vel.u * 0.6 + 0.4 * (nu - goal.u) / dt; vel.v = vel.v * 0.6 + 0.4 * (nv - goal.v) / dt; down.t = now;
-    look.u = goal.u = nu; look.v = goal.v = nv;
+    look.u = goal.u = nu; look.v = goal.v = nv; poke();
   });
   function up(e) {
     delete pts[e.pointerId]; if (Object.keys(pts).length < 2) pinch = null;
@@ -220,43 +256,68 @@ button:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
       if (performance.now() - down.t > 90) vel.u = vel.v = 0;
       vel.u = Math.max(-0.5, Math.min(0.5, vel.u)); vel.v = Math.max(-0.5, Math.min(0.5, vel.v)); down = null;
     }
-    view.classList.remove('drag');
+    view.classList.remove('drag'); poke();
   }
   view.addEventListener('pointerup', up); view.addEventListener('pointercancel', up);
-  function clampF(f) { return Math.max(35, Math.min(95, f)); }
-  view.addEventListener('wheel', function (e) { e.preventDefault(); hideHint(); goal.fov = clampF(goal.fov * (e.deltaY > 0 ? 1.08 : 1 / 1.08)); }, { passive: false });
+  function clampF(f) { return Math.max(FOV.min, Math.min(FOV.max, f)); }
+  view.addEventListener('wheel', function (e) {
+    e.preventDefault(); hideHint(); poke();
+    var dy = e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 300 : 1);
+    goal.fov = clampF(goal.fov * Math.pow(1.0018, Math.max(-250, Math.min(250, dy))));
+  }, { passive: false });
   addEventListener('keydown', function (e) {
     if ($('photo').classList.contains('open')) { if (e.key === 'Escape') closePhoto(); else if (e.key === 'ArrowLeft') openPhoto(cur + 1); else if (e.key === 'ArrowRight') openPhoto(cur - 1); return; }
     var s = 0.03;
     if (e.key === 'ArrowLeft') goal.u -= s; else if (e.key === 'ArrowRight') goal.u += s;
     else if (e.key === 'ArrowUp') goal.v = Math.max(V_MIN, goal.v - s); else if (e.key === 'ArrowDown') goal.v = Math.min(V_MAX, goal.v + s);
+    else if (e.key === '+' || e.key === '=') goal.fov = clampF(goal.fov / 1.2); else if (e.key === '-') goal.fov = clampF(goal.fov * 1.2);
     else return;
-    setSpin(false); hideHint();
+    poke(); hideHint();
   });
+
+  // ---- opening: a little planet that unfolds into the room, like pano.cool ----
+  function startIntro() {
+    if (reduce) return;
+    intro = { t0: performance.now(), dur: 3200, from: { u: START_U - 0.4, v: 0.985, fov: FOV.max }, to: { u: START_U, v: 0.5, fov: FOV.start } };
+    look.u = goal.u = intro.from.u; look.v = goal.v = intro.from.v; look.fov = goal.fov = intro.from.fov;
+  }
+  function ease(t) { return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2; }
 
   var t0 = performance.now();
   function frame(now) {
     var dt = Math.min(0.05, (now - t0) / 1000); t0 = now;
-    if (spin && !down && !gyro) goal.u += dt * 0.008;
-    if (!down && !gyro && (Math.abs(vel.u) > 1e-4 || Math.abs(vel.v) > 1e-4)) { // coast after letting go
-      goal.u += vel.u * dt; goal.v = Math.max(V_MIN, Math.min(V_MAX, goal.v + vel.v * dt));
-      var f = Math.exp(-4.5 * dt); vel.u *= f; vel.v *= f;
-    }
-    if (!gyro) {
+    if (fadeIn >= 0 && fadeIn < 1) { fadeIn = Math.min(1, fadeIn + dt * 2.5); uni.ready.value = fadeIn; }
+    if (intro) {
+      var e = ease(Math.min(1, (now - intro.t0) / intro.dur));
+      ['u', 'v', 'fov'].forEach(function (k) { look[k] = goal[k] = intro.from[k] + (intro.to[k] - intro.from[k]) * e; });
+      if (e >= 1) { intro = null; lastTouch = now; }
+    } else if (!gyro) {
+      if (!down && (Math.abs(vel.u) > 1e-4 || Math.abs(vel.v) > 1e-4)) { // coast after letting go
+        goal.u += vel.u * dt; goal.v = Math.max(V_MIN, Math.min(V_MAX, goal.v + vel.v * dt));
+        var f = Math.exp(-4.5 * dt); vel.u *= f; vel.v *= f;
+      }
+      // Auto turn: starts again 2 seconds after you stop, eases in, slows when zoomed in, levels to the horizon.
+      var idle = spin && !down && !pinch && !$('photo').classList.contains('open') && now - lastTouch > 2000;
+      spinRate += ((idle ? 7 * Math.min(1, look.fov / 90) : 0) - spinRate) * Math.min(1, dt * (idle ? 0.8 : 6));
+      if (spinRate > 0.01) { goal.u += spinRate / 360 * dt; if (idle) goal.v += (0.5 - goal.v) * Math.min(1, dt * 0.6); }
       var k = down ? 1 : 1 - Math.pow(0.002, dt);
       look.u += (goal.u - look.u) * k; look.v += (goal.v - look.v) * k;
-      camera.lookAt(dir(look.u, look.v));
     }
-    look.fov += (goal.fov - look.fov) * (1 - Math.pow(0.0005, dt));
-    camera.fov = look.fov; camera.updateProjectionMatrix();
-    renderer.render(scene, camera); placeTags(); drawCone();
+    if (!intro) look.fov += (goal.fov - look.fov) * (1 - Math.pow(0.0008, dt));
+    if (!gyro) camera.lookAt(dir(look.u, Math.max(0.002, Math.min(0.998, look.v))));
+    camera.updateMatrixWorld();
+    var m = camera.matrixWorld.elements;
+    axR.set(m[0], m[1], m[2]); axU.set(m[4], m[5], m[6]); axF.set(-m[8], -m[9], -m[10]);
+    uni.basis.value.set(axR.x, axU.x, axF.x, axR.y, axU.y, axF.y, axR.z, axU.z, axF.z);
+    updateProjection();
+    renderer.render(scene, screenCam); placeTags(); drawCone();
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
 
   // ---- turn with the phone ----
   if (window.DeviceOrientationEvent && matchMedia('(pointer: coarse)').matches) $('bGyro').hidden = false;
-  var zee = new THREE.Vector3(0, 0, 1), euler = new THREE.Euler(), q0 = new THREE.Quaternion(), q1 = new THREE.Quaternion(-Math.sqrt(0.5), 0, 0, Math.sqrt(0.5)), base = null, yAxis = new THREE.Vector3(0, 1, 0);
+  var zee = new THREE.Vector3(0, 0, 1), euler = new THREE.Euler(), q0 = new THREE.Quaternion(), q1 = new THREE.Quaternion(-Math.sqrt(0.5), 0, 0, Math.sqrt(0.5)), base = null, yAxis = new THREE.Vector3(0, 1, 0), fwd = new THREE.Vector3();
   function onOrient(e) {
     if (e.alpha == null) return;
     var r = THREE.MathUtils.degToRad;
@@ -276,7 +337,7 @@ button:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
   function setGyro(on) {
     var mark = function (v) { $('bGyro').classList.toggle('on', v); $('bGyro').setAttribute('aria-pressed', v); };
     if (on) {
-      var start = function () { base = null; gyro = true; setSpin(false); addEventListener('deviceorientation', onOrient); mark(true); };
+      var start = function () { base = null; gyro = true; intro = null; setSpin(false); addEventListener('deviceorientation', onOrient); mark(true); };
       if (DeviceOrientationEvent.requestPermission) DeviceOrientationEvent.requestPermission().then(function (s) { if (s === 'granted') start(); else say('محتاج تسمح بحركة الموبايل'); }).catch(function () { say('محتاج تسمح بحركة الموبايل'); });
       else start();
     } else { gyro = null; removeEventListener('deviceorientation', onOrient); mark(false); }
@@ -293,7 +354,7 @@ button:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
   function openPhoto(i) {
     cur = (i + PHOTOS.length) % PHOTOS.length; var p = PHOTOS[cur];
     $('photoImg').src = p.img; $('photoImg').alt = p.name; $('photoCap').textContent = p.name;
-    $('photo').classList.add('open'); $('pBack').focus(); hideHint(); setSpin(false);
+    $('photo').classList.add('open'); $('pBack').focus(); hideHint(); poke();
   }
   function closePhoto() { $('photo').classList.remove('open'); }
   $('pBack').onclick = closePhoto;
@@ -307,7 +368,7 @@ button:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
   function toggleGrid(on) { on = on == null ? !$('thumbs').classList.contains('open') : on; $('thumbs').classList.toggle('open', on); $('bGrid').classList.toggle('on', on); $('bGrid').setAttribute('aria-expanded', on); }
   function say(t) { var x = $('toast'); x.textContent = t; x.classList.add('on'); setTimeout(function () { x.classList.remove('on'); }, 1800); }
   document.querySelector('.bar').addEventListener('click', hideHint);
-  $('bHome').onclick = function () { setGyro(false); goal.u = START_U + Math.round(look.u - START_U); goal.v = 0.5; goal.fov = 75; };
+  $('bHome').onclick = function () { setGyro(false); poke(); vel.u = vel.v = 0; goal.u = START_U + Math.round(look.u - START_U); goal.v = 0.5; goal.fov = FOV.start; };
   $('bSpin').onclick = function () { setSpin(!spin); };
   $('bGyro').onclick = function () { setGyro(!gyro); };
   $('bGrid').onclick = function () { toggleGrid(); };
