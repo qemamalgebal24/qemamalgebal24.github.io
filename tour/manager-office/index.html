@@ -13,7 +13,7 @@
 <meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#101725">
 <link rel="icon" href="data:,">
-<link rel="preload" as="image" href="pano.jpg?v=20261222b">
+<link rel="preload" as="image" href="pano.jpg?v=20261222c">
 <style>
 @font-face{font-family:Tajawal;font-weight:400;src:url(../fonts/tajawal-arabic-400-normal.woff2) format('woff2');unicode-range:U+0600-06FF,U+0750-077F,U+FB50-FDFF,U+FE70-FEFF}
 @font-face{font-family:Tajawal;font-weight:500;src:url(../fonts/tajawal-arabic-500-normal.woff2) format('woff2');unicode-range:U+0600-06FF,U+0750-077F,U+FB50-FDFF,U+FE70-FEFF}
@@ -73,6 +73,7 @@ button:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
 .photo .row .back{background:var(--gold);color:var(--navy);border-color:transparent;font-weight:500}
 @media (max-width:600px){.map{width:112px;padding:8px;top:calc(70px + env(safe-area-inset-top))}.hint{font-size:13px}}
 @media (prefers-reduced-motion:reduce){.hint i{animation:none}}
+@media (max-width:400px){.bar{gap:2px;padding:5px}.bar button{width:40px;height:40px}}
 </style>
 </head>
 <body>
@@ -88,6 +89,7 @@ button:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
   <button id="bHome" aria-label="ناحية المكتب"><svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/></svg></button>
   <button id="bSpin" aria-label="لف تلقائي" aria-pressed="true" class="on"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v4h-4"/></svg></button>
   <button id="bGyro" aria-label="لف بحركة الموبايل" aria-pressed="false" hidden><svg viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="2"/><path d="M11 18h2"/></svg></button>
+  <button id="bNight" aria-label="مغرب" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg></button>
   <button id="bGrid" aria-label="اللقطات" aria-expanded="false"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="13" rx="2"/><circle cx="12" cy="12.5" r="3.5"/><path d="M8 6l1.5-2h5L16 6"/></svg></button>
   <button id="bMap" aria-label="المسقط" aria-pressed="true" class="on"><svg viewBox="0 0 24 24"><path d="M9 4L3 6.5v13.5l6-2.5 6 2.5 6-2.5V4l-6 2.5z"/><path d="M9 4v13.5M15 6.5V20"/></svg></button>
   <button id="bShare" aria-label="مشاركة"><svg viewBox="0 0 24 24"><circle cx="18" cy="5" r="2.5"/><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="19" r="2.5"/><path d="M8.2 10.8l7.6-4.4M8.2 13.2l7.6 4.4"/></svg></button>
@@ -104,10 +106,15 @@ button:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
   // Managers Room, diba first floor (Revit plan, metres). The 360 was taken from the middle of the room:
   // its doors and corners line up with the plan to within 2 degrees from (11.82, 15.18), image centre facing 43.6 deg.
   var ROOM = { x0: 8.546, y0: 11.786, x1: 14.746, y1: 18.496 };
-  var V = '?v=20261222b';
-  var PANO = { img: 'pano.jpg' + V, at: [11.646, 15.141], heading: 180,
-    hd: { cols: 2, rows: 1, tiles: ['pano-6k-0.jpg' + V, 'pano-6k-1.jpg' + V] },
-    uhd: { cols: 3, rows: 2, tiles: ['00', '01', '02', '10', '11', '12'].map(function (k) { return 'pano-12k-' + k + '.jpg' + V; }) } };
+  var V = '?v=20261222c';
+  function levels(name) { // a light 4K picture, then 6K (phones) or 12K (computers) in tiles
+    return { img: name + '.jpg' + V,
+      hd: { cols: 2, rows: 1, tiles: [0, 1].map(function (k) { return name + '-6k-' + k + '.jpg' + V; }) },
+      uhd: { cols: 3, rows: 2, tiles: ['00', '01', '02', '10', '11', '12'].map(function (k) { return name + '-12k-' + k + '.jpg' + V; }) } };
+  }
+  // The same room by day and at sunset (maghrib): same camera, so you switch without moving.
+  var SCENES = { day: levels('pano'), night: levels('night') };
+  var PANO = { at: [11.646, 15.141], heading: 180 };
   // The finished renders, opened from the spot each was taken from (u, v: where that spot sits in the 360).
   var PHOTOS = [
     { img: 'shot-desk.jpg', name: 'المكتب والشباك', at: [9.3, 15.3], u: 0.511, v: 0.681 },
@@ -133,7 +140,7 @@ button:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
   var screenCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1), scene = new THREE.Scene();
   // The 360 comes in levels: a light 4K picture opens the tour at once, then the sharp one loads behind it
   // in tiles (each tile within what every graphics card can hold): 6K on phones, the full 12K on computers.
-  var uni = { basis: { value: new THREE.Matrix3() }, scale: { value: new THREE.Vector2(1, 1) }, dist: { value: 0 }, ready: { value: 0 }, grid: { value: new THREE.Vector2(1, 1) } };
+  var uni = { basis: { value: new THREE.Matrix3() }, scale: { value: new THREE.Vector2(1, 1) }, dist: { value: 0 }, ready: { value: 0 }, grid: { value: new THREE.Vector2(1, 1) }, tb: { value: null }, fade: { value: 0 } };
   for (var ti = 0; ti < 6; ti++) uni['t' + ti] = { value: null };
   var gl2 = renderer.capabilities.isWebGL2;
   var mat = new THREE.ShaderMaterial({
@@ -142,7 +149,7 @@ button:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
     vertexShader: 'varying vec2 q; void main(){ q = position.xy; gl_Position = vec4(position.xy, 0.0, 1.0); }',
     fragmentShader: [
       'precision highp float;',
-      'uniform sampler2D t0, t1, t2, t3, t4, t5; uniform vec2 grid;',
+      'uniform sampler2D t0, t1, t2, t3, t4, t5, tb; uniform vec2 grid; uniform float fade;',
       'uniform mat3 basis; uniform vec2 scale; uniform float dist; uniform float ready; varying vec2 q;',
       'const float PI = 3.141592653589793;',
       'void main(){',
@@ -163,6 +170,7 @@ button:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
       '  else if (i < 3.5) c = texture2DGradEXT(t3, st, dx, dy).rgb;',
       '  else if (i < 4.5) c = texture2DGradEXT(t4, st, dx, dy).rgb;',
       '  else c = texture2DGradEXT(t5, st, dx, dy).rgb;',
+      '  if (fade > 0.0) c = mix(c, texture2DGradEXT(tb, vec2(g.x, 1.0 - g.y), gx * vec2(1.0, -1.0), gy * vec2(1.0, -1.0)).rgb, fade);',
       '  gl_FragColor = vec4(mix(vec3(0.063, 0.09, 0.145), c, ready), 1.0);',
       '}'].join('\n')
   });
@@ -179,14 +187,41 @@ button:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
   }
   var loader = new THREE.TextureLoader();
   function loadAll(urls) { return Promise.all(urls.map(function (u) { return new Promise(function (ok, no) { loader.load(u, ok, null, no); }); })); }
-  loader.load(PANO.img, function (t) {
-    useTiles([prep(t, true)], 1, 1); $('loading').classList.add('off'); fadeIn = 0; startIntro();
-    var maxTex = renderer.capabilities.maxTextureSize, phone = matchMedia('(pointer: coarse)').matches;
-    var lv = !gl2 ? null : (!phone && maxTex >= 4096) ? PANO.uhd : maxTex >= 3072 ? PANO.hd : null;
-    if (lv) setTimeout(function () {
-      loadAll(lv.tiles).then(function (ts) { useTiles(ts.map(function (x) { return prep(x, false); }), lv.cols, lv.rows); t.dispose(); }, function () {});
+  var scene0 = 'day', bases = {}, hiTiles = [], hiReq = 0, switching = false;
+  function sceneBase(name) { // the light picture of a scene, kept once loaded so switching back is instant
+    if (!bases[name]) bases[name] = new Promise(function (ok, no) { loader.load(SCENES[name].img, function (t) { ok(prep(t, true)); }, null, no); });
+    return bases[name];
+  }
+  function loadSharp(name) {
+    var id = ++hiReq, maxTex = renderer.capabilities.maxTextureSize, phone = matchMedia('(pointer: coarse)').matches;
+    var lv = !gl2 ? null : (!phone && maxTex >= 4096) ? SCENES[name].uhd : maxTex >= 3072 ? SCENES[name].hd : null;
+    if (!lv) return;
+    setTimeout(function () {
+      loadAll(lv.tiles).then(function (ts) {
+        if (id !== hiReq) { ts.forEach(function (x) { x.dispose(); }); return; }
+        var old = hiTiles; hiTiles = ts.map(function (x) { return prep(x, false); });
+        useTiles(hiTiles, lv.cols, lv.rows); old.forEach(function (x) { x.dispose(); });
+        if (name === 'day') sceneBase('night'); // have sunset ready for the button
+      }, function () {});
     }, 600);
+  }
+  sceneBase('day').then(function (t) {
+    useTiles([t], 1, 1); $('loading').classList.add('off'); fadeIn = 0; startIntro(); loadSharp('day');
   });
+  function switchScene(name) {
+    if (name === scene0 || switching) return;
+    switching = true; hiReq++; mark(name);
+    sceneBase(name).then(function (t) {
+      uni.tb.value = t; var t0 = performance.now();
+      (function step(now) {
+        var k = Math.min(1, (now - t0) / 900); uni.fade.value = k * k * (3 - 2 * k);
+        if (k < 1) return requestAnimationFrame(step);
+        useTiles([t], 1, 1); uni.fade.value = 0; hiTiles.forEach(function (x) { x.dispose(); }); hiTiles = [];
+        scene0 = name; switching = false; loadSharp(name);
+      })(t0);
+    }, function () { switching = false; mark(scene0); say('ما قدرتش أحمّل المشهد'); });
+  }
+  function mark(name) { var b = $('bNight'), on = name === 'night'; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); b.setAttribute('aria-label', on ? 'نهار' : 'مغرب'); }
   var fadeIn = -1;
 
   // Image point (u across, v down, 0..1) -> direction, matching the picture's layout.
@@ -406,6 +441,7 @@ button:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
   $('bSpin').onclick = function () { setSpin(!spin); };
   $('bGyro').onclick = function () { setGyro(!gyro); };
   $('bGrid').onclick = function () { toggleGrid(); };
+  $('bNight').onclick = function () { var n = scene0 === 'night' ? 'day' : 'night'; switchScene(n); say(n === 'night' ? 'المغرب' : 'النهار'); };
   $('bMap').onclick = function () { var on = $('map').classList.toggle('min'); $('bMap').classList.toggle('on', !on); $('bMap').setAttribute('aria-pressed', !on); };
   $('bFull').onclick = function () {
     var d = document, x = d.documentElement;
