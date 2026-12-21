@@ -13,7 +13,7 @@
 <meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#101725">
 <link rel="icon" href="data:,">
-<link rel="preload" as="image" href="pano.webp">
+<link rel="preload" as="image" href="pano.jpg">
 <style>
 @font-face{font-family:Tajawal;font-weight:400;src:url(../fonts/tajawal-arabic-400-normal.woff2) format('woff2');unicode-range:U+0600-06FF,U+0750-077F,U+FB50-FDFF,U+FE70-FEFF}
 @font-face{font-family:Tajawal;font-weight:500;src:url(../fonts/tajawal-arabic-500-normal.woff2) format('woff2');unicode-range:U+0600-06FF,U+0750-077F,U+FB50-FDFF,U+FE70-FEFF}
@@ -104,17 +104,17 @@ button:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
   // Managers Room, diba first floor (Revit plan, metres). The 360 was taken from the middle of the room:
   // its doors and corners line up with the plan to within 2 degrees from (11.82, 15.18), image centre facing 43.6 deg.
   var ROOM = { x0: 8.546, y0: 11.786, x1: 14.746, y1: 18.496 };
-  var PANO = { img: 'pano.webp', at: [11.82, 15.18], heading: 43.6 };
+  var PANO = { img: 'pano.jpg', at: [11.65, 15.14], heading: 180 };
   // The finished renders, opened from the spot each was taken from (u, v: where that spot sits in the 360).
   var PHOTOS = [
-    { img: 'desk.jpg', name: 'المكتب من باب الدخول', at: [9.4, 15.6], u: 0.148, v: 0.665 },
-    { img: 'overview.jpg', name: 'نظرة عامة من جنب الكنبة', at: [9.7, 13.3], u: 0.006, v: 0.646 },
-    { img: 'seating.jpg', name: 'الجلسة والباب', at: [12.4, 15.0], u: 0.669, v: 0.78 }
+    { img: 'desk.jpg', name: 'المكتب من باب الدخول', at: [9.4, 15.6], u: 0.532, v: 0.688 },
+    { img: 'overview.jpg', name: 'نظرة عامة من جنب الكنبة', at: [9.7, 13.3], u: 0.38, v: 0.667 },
+    { img: 'seating.jpg', name: 'الجلسة والباب', at: [12.4, 15.0], u: 0.029, v: 0.83 }
   ];
   var INFO = [
-    { name: 'باب الدخول', u: 0.13, v: 0.47 },
-    { name: 'حمّام خاص', u: 0.388, v: 0.5 },
-    { name: 'الشباك', u: 0.69, v: 0.44 }
+    { name: 'باب الدخول', u: 0.508, v: 0.52 },
+    { name: 'حمّام خاص', u: 0.77, v: 0.52 },
+    { name: 'الشباك', u: 0.079, v: 0.5 }
   ];
   var $ = function (id) { return document.getElementById(id); };
   var reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -135,7 +135,8 @@ button:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
 
   // Image point (u across, v down, 0..1) -> direction, matching the sphere's texture mapping.
   function dir(u, v) { var p = 2 * Math.PI * u, t = Math.PI * v; return new THREE.Vector3(Math.cos(p) * Math.sin(t), Math.cos(t), Math.sin(p) * Math.sin(t)); }
-  var look = { u: 0.5, v: 0.5, fov: 75 }, goal = { u: 0.5, v: 0.5, fov: 75 };
+  var START_U = 1.0; // facing the desk (east)
+  var look = { u: START_U, v: 0.5, fov: 75 }, goal = { u: START_U, v: 0.5, fov: 75 };
   var spin = !reduce, gyro = null;
 
   function size() { var w = innerWidth, h = innerHeight; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); }
@@ -174,7 +175,7 @@ button:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
     el('path', { d: 'M0 ' + PY(16.04) + ' a0.75 0.75 0 0 1 0.75 0.75 M0 ' + PY(14.54) + ' a0.75 0.75 0 0 0 0.75 -0.75', fill: 'none', stroke: 'rgba(255,255,255,.6)', 'stroke-width': 0.05 });
     el('line', { x1: PX(11.62), y1: 0, x2: PX(12.52), y2: 0, stroke: '#28303f', 'stroke-width': 0.22 });
     el('path', { d: 'M' + PX(12.52) + ' 0 a0.9 0.9 0 0 1 -0.9 0.9', fill: 'none', stroke: 'rgba(255,255,255,.6)', 'stroke-width': 0.05 });
-    el('line', { x1: W, y1: PY(14.6), x2: W, y2: PY(12.6), stroke: '#9fd0ff', 'stroke-width': 0.22 });
+    el('line', { x1: W, y1: PY(14.0), x2: W, y2: PY(12.95), stroke: '#9fd0ff', 'stroke-width': 0.22 });
     cone = el('path', { fill: 'rgba(201,162,93,.4)' });
     PHOTOS.forEach(function (p, i) {
       var g = el('g', { class: 'spot', role: 'button', tabindex: 0, 'aria-label': 'لقطة ' + p.name });
@@ -290,7 +291,7 @@ button:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
   function toggleGrid(on) { on = on == null ? !$('thumbs').classList.contains('open') : on; $('thumbs').classList.toggle('open', on); $('bGrid').classList.toggle('on', on); $('bGrid').setAttribute('aria-expanded', on); }
   function say(t) { var x = $('toast'); x.textContent = t; x.classList.add('on'); setTimeout(function () { x.classList.remove('on'); }, 1800); }
   document.querySelector('.bar').addEventListener('click', hideHint);
-  $('bHome').onclick = function () { setGyro(false); goal.u = 0.5 + Math.round(look.u - 0.5); goal.v = 0.5; goal.fov = 75; };
+  $('bHome').onclick = function () { setGyro(false); goal.u = START_U + Math.round(look.u - START_U); goal.v = 0.5; goal.fov = 75; };
   $('bSpin').onclick = function () { setSpin(!spin); };
   $('bGyro').onclick = function () { setGyro(!gyro); };
   $('bGrid').onclick = function () { toggleGrid(); };
