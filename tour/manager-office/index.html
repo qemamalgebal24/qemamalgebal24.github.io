@@ -33,9 +33,9 @@ button:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
 .tag{position:absolute;left:0;top:0;pointer-events:auto;display:flex;flex-direction:column;align-items:center;gap:6px;will-change:transform}
 .tag[hidden]{display:none}
 .tag span{font-size:13px;padding:4px 10px;border-radius:999px;background:var(--glass);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);white-space:nowrap}
-.tag .cam{width:44px;height:44px;border-radius:50%;border:2px solid #fff;background:rgba(16,23,37,.45);display:grid;place-items:center;box-shadow:0 2px 14px rgba(0,0,0,.35);transition:transform .2s,background .2s}
-.tag .cam svg{width:20px;height:20px;stroke:#fff;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-.tag:hover .cam,.tag:focus-visible .cam{transform:scale(1.1);background:rgba(201,162,93,.55)}
+.tag .cam{width:36px;height:36px;border-radius:50%;border:1.5px solid rgba(255,255,255,.85);background:rgba(16,23,37,.35);opacity:.8;display:grid;place-items:center;box-shadow:0 2px 14px rgba(0,0,0,.35);transition:transform .2s,background .2s}
+.tag .cam svg{width:17px;height:17px;stroke:#fff;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.tag:hover .cam,.tag:focus-visible .cam{opacity:1;transform:scale(1.1);background:rgba(201,162,93,.55)}
 .tag.info{pointer-events:none}
 .tag.info span{background:rgba(16,23,37,.5);font-size:12px}
 .tag.info i{width:8px;height:8px;border-radius:50%;background:var(--gold);box-shadow:0 0 0 3px rgba(201,162,93,.3)}
@@ -107,6 +107,12 @@ button:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
   // its doors and corners line up with the plan to within 2 degrees from (11.82, 15.18), image centre facing 43.6 deg.
   var ROOM = { x0: 8.546, y0: 11.786, x1: 14.746, y1: 18.496 };
   var V = '?v=20261222c';
+  var BUILD = '20261222d';
+  // a phone may keep an old copy of this page; if the site has a newer one, load it once
+  if (location.protocol === 'https:') fetch(location.pathname, { cache: 'reload' }).then(function (r) { return r.text(); }).then(function (t) {
+    var m = t.match(/var BUILD = '([^']+)'/);
+    if (m && m[1] !== BUILD && sessionStorage.getItem('tourBuild') !== m[1]) { sessionStorage.setItem('tourBuild', m[1]); location.reload(); }
+  }).catch(function () {});
   function levels(name) { // a light 4K picture, then 6K (phones) or 12K (computers) in tiles
     return { img: name + '.jpg' + V,
       hd: { cols: 2, rows: 1, tiles: [0, 1].map(function (k) { return name + '-6k-' + k + '.jpg' + V; }) },
@@ -254,10 +260,9 @@ button:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
   }
   var CAM = '<i class="cam"><svg viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="12" rx="2"/><circle cx="12" cy="13" r="3.2"/><path d="M8.5 7l1.5-2h4l1.5 2"/></svg></i>';
   PHOTOS.forEach(function (p, i) {
-    var t = addTag(p, 'shot', '<span></span>' + CAM, function () { openPhoto(i); });
-    t.querySelector('span').textContent = p.name; t.setAttribute('aria-label', 'افتح لقطة ' + p.name);
+    var t = addTag(p, 'shot', CAM, function () { openPhoto(i); });
+    t.setAttribute('aria-label', 'افتح لقطة ' + p.name); t.title = p.name;
   });
-  INFO.forEach(function (n) { var t = addTag(n, 'info', '<span></span><i></i>'); t.querySelector('span').textContent = n.name; });
   var axR = new THREE.Vector3(), axU = new THREE.Vector3(), axF = new THREE.Vector3();
   function placeTags() {
     var w = innerWidth, h = innerHeight;
