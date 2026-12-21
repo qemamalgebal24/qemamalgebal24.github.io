@@ -13,7 +13,7 @@
 <meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#101725">
 <link rel="icon" href="data:,">
-<link rel="preload" as="image" href="pano.jpg?v=20261222">
+<link rel="preload" as="image" href="pano.jpg?v=20261222b">
 <style>
 @font-face{font-family:Tajawal;font-weight:400;src:url(../fonts/tajawal-arabic-400-normal.woff2) format('woff2');unicode-range:U+0600-06FF,U+0750-077F,U+FB50-FDFF,U+FE70-FEFF}
 @font-face{font-family:Tajawal;font-weight:500;src:url(../fonts/tajawal-arabic-500-normal.woff2) format('woff2');unicode-range:U+0600-06FF,U+0750-077F,U+FB50-FDFF,U+FE70-FEFF}
@@ -104,7 +104,10 @@ button:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
   // Managers Room, diba first floor (Revit plan, metres). The 360 was taken from the middle of the room:
   // its doors and corners line up with the plan to within 2 degrees from (11.82, 15.18), image centre facing 43.6 deg.
   var ROOM = { x0: 8.546, y0: 11.786, x1: 14.746, y1: 18.496 };
-  var PANO = { img: 'pano.jpg?v=20261222', at: [11.646, 15.141], heading: 180 };
+  var V = '?v=20261222b';
+  var PANO = { img: 'pano.jpg' + V, at: [11.646, 15.141], heading: 180,
+    hd: { cols: 2, rows: 1, tiles: ['pano-6k-0.jpg' + V, 'pano-6k-1.jpg' + V] },
+    uhd: { cols: 3, rows: 2, tiles: ['00', '01', '02', '10', '11', '12'].map(function (k) { return 'pano-12k-' + k + '.jpg' + V; }) } };
   // The finished renders, opened from the spot each was taken from (u, v: where that spot sits in the 360).
   var PHOTOS = [
     { img: 'shot-desk.jpg', name: 'المكتب والشباك', at: [9.3, 15.3], u: 0.511, v: 0.681 },
@@ -128,30 +131,61 @@ button:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
   view.appendChild(renderer.domElement);
   var camera = new THREE.PerspectiveCamera(75, 1, 0.1, 100); // only its orientation is used
   var screenCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1), scene = new THREE.Scene();
-  var uni = { map: { value: null }, basis: { value: new THREE.Matrix3() }, scale: { value: new THREE.Vector2(1, 1) }, dist: { value: 0 }, ready: { value: 0 } };
-  var quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
+  // The 360 comes in levels: a light 4K picture opens the tour at once, then the sharp one loads behind it
+  // in tiles (each tile within what every graphics card can hold): 6K on phones, the full 12K on computers.
+  var uni = { basis: { value: new THREE.Matrix3() }, scale: { value: new THREE.Vector2(1, 1) }, dist: { value: 0 }, ready: { value: 0 }, grid: { value: new THREE.Vector2(1, 1) } };
+  for (var ti = 0; ti < 6; ti++) uni['t' + ti] = { value: null };
+  var gl2 = renderer.capabilities.isWebGL2;
+  var mat = new THREE.ShaderMaterial({
     uniforms: uni, depthTest: false, depthWrite: false,
+    extensions: { derivatives: true, shaderTextureLOD: true },
     vertexShader: 'varying vec2 q; void main(){ q = position.xy; gl_Position = vec4(position.xy, 0.0, 1.0); }',
     fragmentShader: [
       'precision highp float;',
-      'uniform sampler2D map; uniform mat3 basis; uniform vec2 scale; uniform float dist; uniform float ready; varying vec2 q;',
+      'uniform sampler2D t0, t1, t2, t3, t4, t5; uniform vec2 grid;',
+      'uniform mat3 basis; uniform vec2 scale; uniform float dist; uniform float ready; varying vec2 q;',
       'const float PI = 3.141592653589793;',
       'void main(){',
       '  vec2 p = q * scale; float r = length(p); float k = r / (1.0 + dist);',
       '  float th = atan(k) + asin(clamp(k * dist / sqrt(1.0 + k * k), -1.0, 1.0));',
       '  vec2 n = r > 1e-6 ? p / r : vec2(0.0);',
       '  vec3 d = basis * vec3(n * sin(th), cos(th));',
-      '  float u = fract(atan(d.z, d.x) / (2.0 * PI));',
-      '  float v = acos(clamp(d.y, -1.0, 1.0)) / PI;',
-      '  vec3 c = texture2D(map, vec2(u, 1.0 - v)).rgb;',
+      '  vec2 g = vec2(fract(atan(d.z, d.x) / (2.0 * PI)), acos(clamp(d.y, -1.0, 1.0)) / PI);',
+      // how much picture one screen pixel covers, ignoring the jump where the picture wraps round
+      '  vec2 gx = dFdx(g), gy = dFdy(g);',
+      '  if (abs(gx.x) > 0.5) gx.x -= sign(gx.x); if (abs(gy.x) > 0.5) gy.x -= sign(gy.x);',
+      '  vec2 cell = min(floor(g * grid), grid - 1.0), l = g * grid - cell;',
+      '  vec2 st = vec2(l.x, 1.0 - l.y), dx = gx * grid * vec2(1.0, -1.0), dy = gy * grid * vec2(1.0, -1.0);',
+      '  float i = cell.y * grid.x + cell.x; vec3 c;',
+      '  if (i < 0.5) c = texture2DGradEXT(t0, st, dx, dy).rgb;',
+      '  else if (i < 1.5) c = texture2DGradEXT(t1, st, dx, dy).rgb;',
+      '  else if (i < 2.5) c = texture2DGradEXT(t2, st, dx, dy).rgb;',
+      '  else if (i < 3.5) c = texture2DGradEXT(t3, st, dx, dy).rgb;',
+      '  else if (i < 4.5) c = texture2DGradEXT(t4, st, dx, dy).rgb;',
+      '  else c = texture2DGradEXT(t5, st, dx, dy).rgb;',
       '  gl_FragColor = vec4(mix(vec3(0.063, 0.09, 0.145), c, ready), 1.0);',
       '}'].join('\n')
-  }));
+  });
+  var quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat);
   quad.frustumCulled = false; scene.add(quad);
-  new THREE.TextureLoader().load(PANO.img, function (t) {
-    t.wrapS = THREE.RepeatWrapping; t.minFilter = THREE.LinearFilter; t.generateMipmaps = false;
-    t.anisotropy = renderer.capabilities.getMaxAnisotropy();
-    uni.map.value = t; $('loading').classList.add('off'); fadeIn = 0; startIntro();
+  function prep(t, wrap) {
+    t.wrapS = wrap ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping; t.wrapT = THREE.ClampToEdgeWrapping;
+    t.generateMipmaps = gl2; t.minFilter = gl2 ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter;
+    t.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy()); return t;
+  }
+  function useTiles(list, cols, rows) {
+    for (var i = 0; i < 6; i++) uni['t' + i].value = list[Math.min(i, list.length - 1)];
+    uni.grid.value.set(cols, rows);
+  }
+  var loader = new THREE.TextureLoader();
+  function loadAll(urls) { return Promise.all(urls.map(function (u) { return new Promise(function (ok, no) { loader.load(u, ok, null, no); }); })); }
+  loader.load(PANO.img, function (t) {
+    useTiles([prep(t, true)], 1, 1); $('loading').classList.add('off'); fadeIn = 0; startIntro();
+    var maxTex = renderer.capabilities.maxTextureSize, phone = matchMedia('(pointer: coarse)').matches;
+    var lv = !gl2 ? null : (!phone && maxTex >= 4096) ? PANO.uhd : maxTex >= 3072 ? PANO.hd : null;
+    if (lv) setTimeout(function () {
+      loadAll(lv.tiles).then(function (ts) { useTiles(ts.map(function (x) { return prep(x, false); }), lv.cols, lv.rows); t.dispose(); }, function () {});
+    }, 600);
   });
   var fadeIn = -1;
 
